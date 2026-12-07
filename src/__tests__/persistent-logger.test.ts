@@ -47,8 +47,10 @@ describe('PersistentLogger.error', () => {
   })
 
   it('logs anything else thrown as it is, under thrown', () => {
-    // An object as well as a string: String() would make it '[object Object]'.
-    for (const THROWN of ['offline', { status: 404 }]) {
+    for (const THROWN of [
+      'offline', // A string, the plainest thing a caller can throw.
+      { status: 404 }, // An object: String() would make it '[object Object]'.
+    ]) {
       localLog.error('api', 'items.list:rejected', THROWN)
       expect(getLastEntry()?.detail, String(THROWN)).toEqual({ thrown: THROWN })
     }
