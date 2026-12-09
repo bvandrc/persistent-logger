@@ -71,7 +71,7 @@
     "react": "^19",
     "react-dom": "^19",
     "tsdown": "^0.23",
-    "type-fest": "^5",
+    "type-fest": "^6",
     "typescript": "^7",
     "vitest": "^5"
   },
