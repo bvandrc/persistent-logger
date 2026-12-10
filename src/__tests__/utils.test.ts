@@ -53,7 +53,13 @@ describe('toLoggable', () => {
   })
 
   it('passes a primitive through as it is', () => {
-    for (const VALUE of ['text', 7, true, null, undefined]) {
+    for (const VALUE of [
+      'text', // A string, which JSON saves as it stands.
+      7, // A number.
+      true, // A boolean.
+      null, // Not an object to copy, though `typeof null` is 'object'.
+      undefined, // Nothing to copy at all.
+    ]) {
       expect(toLoggable(VALUE), String(VALUE)).toBe(VALUE)
     }
   })
