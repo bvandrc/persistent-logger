@@ -7,7 +7,7 @@
 
 // A dev dependency, inlined by the build -- see `tsdown.config.ts`.
 import { onAppLeave } from '@bvandrc/react-toolkit'
-import { isError, isNotNil, sortBy } from 'es-toolkit'
+import { isError, isNotNil, sortBy, takeRightWhile } from 'es-toolkit'
 import { serializeError } from 'serialize-error'
 
 import { toLoggable } from './utils'
@@ -36,6 +36,18 @@ export interface PersistentLoggerOptions {
    */
   maxEntries?: number
   /**
+   * How long the stored log may grow, in characters of its JSON.
+   *
+   * The oldest entries go first, and an entry too long to fit on its own is
+   * stored with its `detail` replaced by `'[Omitted: too long to store]'`. The
+   * default is a tenth of what browsers commonly give an origin's
+   * localStorage. Must be a positive integer: the constructor throws a
+   * `RangeError` otherwise.
+   *
+   * @default 500_000
+   */
+  maxStoredLength?: number
+  /**
    * Whether to echo each entry to the matching `console` method as it's logged.
    *
    * @default false
@@ -43,11 +55,46 @@ export interface PersistentLoggerOptions {
   logToConsole?: boolean
 }
 
+/** The newest of `entries`, as one JSON array no longer than `maxLength`. */
+const serializeNewest = (entries: LogEntry[], maxLength: number) => {
+  // The array is joined by hand rather than serialized again, so the length
+  // counted is the length written.
+  const fits = (serialized: string) => serialized.length + 2 <= maxLength
+  const fitting = entries
+    .map((entry) => {
+      const serialized = JSON.stringify(entry)
+      // Too long on its own, with the brackets: its `detail` is dropped, so it
+      // can't push out everything older, and it's skipped if that still won't
+      // fit.
+      return fits(serialized)
+        ? serialized
+        : JSON.stringify({ ...entry, detail: '[Omitted: too long to store]' })
+    })
+    .filter(fits)
+  // The opening bracket, then each entry with the comma or closing bracket
+  // after it.
+  let length = 1
+  const kept = takeRightWhile(fitting, (serialized) => {
+    length += serialized.length + 1
+    return length <= maxLength
+  })
+  return `[${kept.join(',')}]`
+}
+
+/** Throws a `RangeError` unless the option `name` is a positive integer. */
+const assertPositiveInteger = (name: string, value: number) => {
+  if (!Number.isInteger(value) || value < 1) {
+    throw new RangeError(`${name} must be a positive integer, got ${value}`)
+  }
+}
+
 export class PersistentLogger<Scope extends string = string> {
   /** The localStorage key the log persists under. */
   readonly storageKey: string
   /** How many entries the log keeps, with the default filled in. */
   readonly maxEntries: number
+  /** How long the stored log may grow, with the default filled in. */
+  readonly maxStoredLength: number
   /** Whether each entry is echoed to the console as it's logged. */
   readonly logToConsole: boolean
   /**
@@ -63,18 +110,17 @@ export class PersistentLogger<Scope extends string = string> {
   constructor({
     storageKey,
     maxEntries = 300,
+    maxStoredLength = 500_000,
     logToConsole = false,
   }: PersistentLoggerOptions) {
     if (storageKey.length === 0) {
       throw new RangeError('storageKey must not be empty')
     }
-    if (!Number.isInteger(maxEntries) || maxEntries < 1) {
-      throw new RangeError(
-        `maxEntries must be a positive integer, got ${maxEntries}`
-      )
-    }
+    assertPositiveInteger('maxEntries', maxEntries)
+    assertPositiveInteger('maxStoredLength', maxStoredLength)
     this.storageKey = storageKey
     this.maxEntries = maxEntries
+    this.maxStoredLength = maxStoredLength
     this.logToConsole = logToConsole
     // No page to leave while rendering on a server, and nothing to persist to.
     if (typeof document === 'undefined') return
@@ -216,7 +262,10 @@ export class PersistentLogger<Scope extends string = string> {
 
   private persist() {
     try {
-      localStorage.setItem(this.storageKey, JSON.stringify(this.getEntries()))
+      localStorage.setItem(
+        this.storageKey,
+        serializeNewest(this.getEntries(), this.maxStoredLength)
+      )
       // Written now, so the next write must not append them again. Only on
       // success: a failed write keeps them for the next try.
       this.unsavedEntries = []
